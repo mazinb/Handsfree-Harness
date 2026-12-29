@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TV Remote</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;min-height:100dvh;background:#0b0b0d;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:18px 16px 28px}
+h1{font-size:20px;font-weight:650;margin:0 0 4px}
+#status{color:#a1a1aa;font-size:13px;min-height:18px;margin-bottom:14px}
+.row{display:flex;gap:8px;margin:8px 0}
+button,input{border:0;border-radius:14px;font:inherit}
+button{background:#1c1c22;color:#fff;padding:14px 10px;flex:1;font-weight:600}
+button:active{background:#2a2a33}
+button.pri{background:#2563eb}
+button.warn{background:#3f3f46}
+.pad{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:12px 0}
+.pad .sp{visibility:hidden}
+input{flex:1;background:#1c1c22;color:#fff;padding:14px 12px}
+.note{color:#71717a;font-size:12px;margin-top:14px;line-height:1.4}
+</style>
+</head>
+<body>
+<h1>TV Remote</h1>
+<div id="status">Connecting…</div>
+<div class="row">
+  <button onclick="openApp('netflix')">Netflix</button>
+  <button onclick="openApp('prime')">Prime</button>
+  <button onclick="openApp('disney')">Disney+</button>
+</div>
+<div class="pad">
+  <span class="sp"></span><button onclick="key('up')">Up</button><span class="sp"></span>
+  <button onclick="key('left')">Left</button><button class="pri" onclick="key('enter')">OK</button><button onclick="key('right')">Right</button>
+  <span class="sp"></span><button onclick="key('down')">Down</button><span class="sp"></span>
+</div>
+<div class="row">
+  <button onclick="key('back')">Back</button>
+  <button onclick="key('home')">Home</button>
+  <button onclick="key('playpause')">Play</button>
+</div>
+<div class="row">
+  <button onclick="key('voldown')">Vol −</button>
+  <button onclick="key('mute')">TV mute</button>
+  <button onclick="key('volup')">Vol +</button>
+</div>
+<div class="row">
+  <input id="q" placeholder="Search in the app" enterkeyhint="search">
+  <button class="pri" onclick="typeSearch()">Type</button>
+</div>
+<div class="row">
+  <button onclick="hdmi()">Mac / HDMI</button>
+  <button onclick="wall(true)">Wallpaper</button>
+</div>
+<div class="row">
+  <button class="pri" onclick="handsfree(true)">Start Handsfree</button>
+  <button class="warn" onclick="mute()">Mute Handsfree</button>
+</div>
+<div class="row">
+  <button class="warn" onclick="handsfree(false)">Stop Live</button>
+  <button onclick="talk()">Send to Handsfree</button>
+</div>
+<div class="row">
+  <input id="say" placeholder="Say a command, e.g. open Netflix">
+</div>
+<p class="note">Use this while a TV app is on screen. The directional pad, OK, Back and Play move inside Netflix, Prime and Disney+. Handsfree keeps listening on the Mac unless you mute it.</p>
+<script>
+const token = new URLSearchParams(location.search).get('t') || localStorage.tvRemoteToken || '';
+if (token) localStorage.tvRemoteToken = token;
+const statusEl = document.getElementById('status');
+async function api(path, body){
+  const opt = {headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}};
+  if (body !== undefined){ opt.method='POST'; opt.body=JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(()=>({error:'bad reply'}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+function show(text){ statusEl.textContent = text; }
+async function refresh(){
+  try{
+    const s = await api('/v1/tv');
+    const hf = await api('/v1/settings');
+    const where = s.watching ? s.watching : (s.wallpaper && s.wallpaper.visible ? 'wallpaper' : 'Mac HDMI');
+    const live = hf.live ? (hf.muted ? 'Handsfree muted' : 'Handsfree listening') : 'Handsfree idle';
+    show(where + ' · ' + live);
+  }catch(e){ show(e.message); }
+}
+async function key(k){ try{ await api('/v1/tv/key',{key:k}); show('Pressed '+k); }catch(e){ show(e.message);} }
+async function openApp(app){ try{ show('Opening '+app+'…'); await api('/v1/tv/open',{app}); await refresh(); }catch(e){ show(e.message);} }
+async function hdmi(){ try{ await api('/v1/tv/hdmi',{}); await refresh(); }catch(e){ show(e.message);} }
+async function wall(v){ try{ await api('/v1/tv/wallpaper',{visible:v}); await refresh(); }catch(e){ show(e.message);} }
+async function typeSearch(){
+  const text = document.getElementById('q').value.trim();
+  if(!text) return;
+  try{ await api('/v1/tv/key',{key:'search'}); await api('/v1/tv/type',{text}); show('Typed '+text); }catch(e){ show(e.message);}
+}
+async function handsfree(live){ try{ await api('/v1/settings',{live}); await refresh(); }catch(e){ show(e.message);} }
+async function mute(){
+  try{
+    const hf = await api('/v1/settings');
+    if(!hf.live) await api('/v1/settings',{live:true});
+    await api('/v1/handsfree/mute',{muted: !(hf.muted)});
+    await refresh();
+  }catch(e){ show(e.message); }
+}
+async function talk(){
+  const text = document.getElementById('say').value.trim();
+  if(!text) return;
+  try{ await api('/v1/handsfree',{text}); show('Sent'); }catch(e){ show(e.message);}
+}
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>

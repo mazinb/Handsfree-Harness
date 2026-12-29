@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Handsfree command line for the living-room TV bridge."""
+from __future__ import annotations
+
+import json
+import sys
+import urllib.error
+import urllib.request
+
+BASE = "http://127.0.0.1:8788"
+
+
+def call(path: str, payload: dict | None = None):
+    data = None if payload is None else json.dumps(payload).encode()
+    req = urllib.request.Request(
+        BASE + path,
+        data=data,
+        method="GET" if payload is None else "POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=35) as resp:
+            body = resp.read().decode()
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode()
+        print(body)
+        sys.exit(1)
+    except OSError as exc:
+        print(f"TV bridge is not running: {exc}")
+        sys.exit(1)
+    print(body)
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        sys.exit(0)
+    if isinstance(parsed, dict) and parsed.get("error"):
+        sys.exit(1)
+
+
+def main(argv: list[str]):
+    if len(argv) < 2 or argv[1] in {"-h", "--help", "help"}:
+        print("tv status|open APP|close [APP]|key KEY [N]|click X Y|type TEXT|hdmi|home|wallpaper show|hide|overlay show|hide|toggle")
+        return
+    cmd = argv[1]
+    if cmd == "status":
+        return call("/status")
+    if cmd == "open" and len(argv) >= 3:
+        return call("/open", {"app": " ".join(argv[2:])})
+    if cmd == "close":
+        return call("/close", {"app": " ".join(argv[2:])})
+    if cmd == "key" and len(argv) >= 3:
+        repeat = int(argv[3]) if len(argv) >= 4 else 1
+        return call("/key", {"key": argv[2], "repeat": repeat})
+    if cmd == "click" and len(argv) >= 4:
+        return call("/click", {"x": float(argv[2]), "y": float(argv[3])})
+    if cmd == "type" and len(argv) >= 3:
+        return call("/type", {"text": " ".join(argv[2:])})
+    if cmd == "hdmi":
+        return call("/hdmi", {})
+    if cmd == "home":
+        return call("/home", {})
+    if cmd == "wallpaper" and len(argv) >= 3:
+        return call("/wallpaper", {"visible": argv[2] in {"show", "on", "1", "true"}})
+    if cmd == "overlay":
+        if len(argv) < 3 or argv[2] == "toggle":
+            return call("/overlay", {})
+        return call("/overlay", {"visible": argv[2] in {"show", "on", "1", "true"}})
+    print("unknown command")
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

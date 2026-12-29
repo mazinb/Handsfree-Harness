@@ -36,7 +36,7 @@ from ..harness.phrases import for_app as harness_for_app
 from ..platforms import resolve_platform
 from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
-from . import collect, guides, learn, quick
+from . import collect, guides, learn, quick, tv_quick
 from .repair import ANYWHERE, normalize_act_args, repair_lines, salvage_args, tool_alias
 from .resolve import Found, Resolver, match_ax, section
 
@@ -1172,6 +1172,12 @@ class LiveAgent:
             return []
         if (answer := self._taught(text)) is not None:
             return answer or []
+        try:
+            living = await asyncio.to_thread(tv_quick.handle, text)
+        except Exception as exc:
+            living = f"TV: {exc}"
+        if living is not None:
+            return living
         if not getattr(getattr(s, "cfg", None), "live_quick", True):
             return None
         if getattr(s, "mode", "") == "guide":

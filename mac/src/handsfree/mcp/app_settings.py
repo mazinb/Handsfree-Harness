@@ -18,6 +18,7 @@ FIELDS = (
     "countdown",
     "speed",
     "live",
+    "muted",
     "show_bar",
     "drawing",
 )

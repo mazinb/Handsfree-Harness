@@ -262,7 +262,8 @@ _NOT_SAID = re.compile(
 # said alone is more likely a word the recognizer made of a sound.
 _ONE_WORD = frozenset(
     """next again continue more back retry repeat why what where how who when help cancel proceed go send submit
-    reply play pause resume skip yes no stop undo redo""".split()
+    reply play pause resume skip yes no stop undo redo
+    handsfree overlay up down left right enter select ok""".split()
 )
 
 

@@ -101,6 +101,7 @@ final class AppSettingsControl {
             "countdown": state.countdown,
             "speed": state.speed,
             "live": state.live,
+            "muted": state.muted,
             "show_bar": state.showBuddy,
             "drawing": state.drawingOn,
             "modes": InputMode.allCases.map(\.rawValue),
@@ -126,6 +127,11 @@ final class AppSettingsControl {
         if let live = req["live"] as? Bool { state.setLive(live) }
         if req["live"] as? Bool == true && !state.live {
             return "Live did not start. Check Live consent on this Mac."
+        }
+        if let muted = req["muted"] as? Bool {
+            if muted && !state.live { state.setLive(true) }
+            if !state.live { return "Live did not start, so there is nothing to mute." }
+            state.setMuted(muted)
         }
         return nil
     }

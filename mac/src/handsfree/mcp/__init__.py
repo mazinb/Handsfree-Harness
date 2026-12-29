@@ -208,7 +208,7 @@ def build(bridge=None, host="127.0.0.1", port=8886, *, http=False):
 
     @m.tool()
     async def handsfree_settings() -> dict:
-        """Read the settings the Mac Handsfree app is using: mode, Drive, confirmations, Live and the bar."""
+        """Read the settings the Mac Handsfree app is using: mode, Drive, confirmations, Live, mute and the bar."""
         return await asyncio.to_thread(app_settings.call, "get")
 
     @m.tool()
@@ -219,6 +219,7 @@ def build(bridge=None, host="127.0.0.1", port=8886, *, http=False):
         countdown: int | None = None,
         speed: float | None = None,
         live: bool | None = None,
+        muted: bool | None = None,
         show_bar: bool | None = None,
         drawing: bool | None = None,
     ) -> dict:
@@ -232,6 +233,7 @@ def build(bridge=None, host="127.0.0.1", port=8886, *, http=False):
             countdown=countdown,
             speed=speed,
             live=live,
+            muted=muted,
             show_bar=show_bar,
             drawing=drawing,
         )

@@ -16,7 +16,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
+import urllib.error
+import urllib.request
 
 HOME = Path.home() / ".handsfree-harness"
 CONFIG = HOME / "remote-bridge.json"
@@ -44,6 +46,8 @@ run_lock = threading.Lock()
 ready_cache: dict[str, tuple[float, bool]] = {}
 allow_lock = threading.Lock()
 once_ok: dict[str, str] = {}
+TV = "http://127.0.0.1:8788"
+TV_HTML = Path(__file__).resolve().parent / "tv.html"
 
 
 def load_token() -> str:
@@ -183,6 +187,36 @@ def plan_command(host: dict, text: str, cwd: str) -> str:
     if not line or "\n" in line:
         raise RuntimeError("The assistant did not write a command")
     return line
+
+
+def tv_call(path: str, payload: dict | None = None):
+    data = None if payload is None else json.dumps(payload).encode()
+    req = urllib.request.Request(
+        TV + path,
+        data=data,
+        method="GET" if payload is None else "POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=35) as resp:
+            return json.loads(resp.read().decode() or "{}")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode()
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            parsed = {"error": body or str(exc)}
+        raise RuntimeError(parsed.get("error") or str(exc)) from None
+    except OSError as exc:
+        raise RuntimeError(f"TV bridge is not running: {exc}") from None
+
+
+def press_handsfree_hotkey(kind: str) -> None:
+    # Live: Cmd+Ctrl+L. Mute: Cmd+Ctrl+M. Used when the running app cannot
+    # take a mute setting yet.
+    code = 37 if kind == "live" else 46
+    script = f'tell application "System Events" to key code {code} using {{command down, control down}}'
+    subprocess.run(["osascript", "-e", script], check=False, timeout=4, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def mcp_token() -> str:
@@ -334,9 +368,26 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path in ("/tv", "/tv/"):
+            html = TV_HTML.read_text("utf-8") if TV_HTML.exists() else "<p>TV remote page is missing</p>"
+            raw = html.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if not self._auth():
             return
-        path = urlparse(self.path).path
+        if path == "/v1/tv":
+            try:
+                self._json(200, tv_call("/status"))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
         if path == "/v1/hosts":
             rows = []
             for host in HOSTS.values():
@@ -425,7 +476,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 allowed = {
                     "mode", "drive_consent", "confirm_risky", "countdown",
-                    "speed", "live", "show_bar", "drawing",
+                    "speed", "live", "muted", "show_bar", "drawing",
                 }
                 change = {k: body[k] for k in allowed if k in body}
                 if not change:
@@ -445,6 +496,62 @@ class Handler(BaseHTTPRequestHandler):
                 # only allows dry-run plus its current mode, so forcing another
                 # mode is refused as "mode unavailable on this client".
                 self._json(200, handsfree("run_task", text=text))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/key":
+            try:
+                self._json(200, tv_call("/key", {"key": str(body.get("key") or ""), "repeat": int(body.get("repeat") or 1)}))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/open":
+            try:
+                self._json(200, tv_call("/open", {"app": str(body.get("app") or "")}))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/click":
+            try:
+                self._json(200, tv_call("/click", {"x": body.get("x", 50), "y": body.get("y", 50)}))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/type":
+            try:
+                self._json(200, tv_call("/type", {"text": str(body.get("text") or "")}))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/hdmi":
+            try:
+                self._json(200, tv_call("/hdmi", {}))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/wallpaper":
+            try:
+                self._json(200, tv_call("/wallpaper", {"visible": bool(body.get("visible"))}))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/handsfree/mute":
+            want = bool(body.get("muted"))
+            try:
+                settings = mcp_call("handsfree_settings")
+                if "muted" in settings:
+                    if want and not settings.get("live"):
+                        mcp_call("handsfree_update_settings", {"live": True})
+                    self._json(200, mcp_call("handsfree_update_settings", {"muted": want}))
+                    return
+                if want and not settings.get("live"):
+                    mcp_call("handsfree_update_settings", {"live": True})
+                    time.sleep(0.6)
+                    settings = mcp_call("handsfree_settings")
+                if bool(settings.get("muted")) != want:
+                    press_handsfree_hotkey("mute")
+                    time.sleep(0.3)
+                self._json(200, mcp_call("handsfree_settings"))
             except Exception as exc:
                 self._json(503, {"error": str(exc)})
             return
