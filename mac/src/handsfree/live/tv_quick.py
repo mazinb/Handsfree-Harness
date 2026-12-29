@@ -139,6 +139,8 @@ def handle(text: str) -> str | None:
         else:
             want = intent == "show"
         _call("/overlay", {"visible": want}, timeout=8)
+        if want:
+            _call("/wallpaper", {"visible": True})
         return "Overlay on." if want else "Overlay off."
 
     spoken = command_text(text)

@@ -21,8 +21,9 @@ SOCK = HOME / "control-8885.sock"
 SETTINGS = HOME / "app-settings.sock"
 PHOTOS = Path.home() / "tvwall" / "photos"
 PORT = 8788
-IDLE_S = 22.0
-HOLD_S = 8.0  # keep wallpaper down this long after a command
+ACTIVE_S = 3.0  # hide the photo wall soon after mouse, keys, or a remote command
+WALL_IDLE_S = 38.0  # show the wall only after the room has been still this long
+HOLD_S = 45.0  # keep the wall down after TV remote / wake activity
 
 remote = Remote()
 loop = asyncio.new_event_loop()
@@ -118,7 +119,13 @@ def set_wallpaper(visible: bool, reason: str):
 
 def hold(seconds: float = HOLD_S):
     global hold_until
-    hold_until = time.time() + seconds
+    hold_until = max(hold_until, time.time() + seconds)
+
+
+def wake_room(reason: str = "activity"):
+    hold(HOLD_S)
+    if read_state().get("visible"):
+        set_wallpaper(False, reason)
 
 
 def run(coro):
@@ -150,8 +157,10 @@ def publish_overlay():
     muted = bool(settings.get("muted"))
     busy = handsfree_busy()
     wanted = bool(read_state().get("overlay_wanted"))
+    # Photo wall stays up during tasks; only the small TV overlay shows status.
+    show_overlay = watching is None and (wanted or live or busy)
     write_state(
-        overlay=wanted and watching is None,
+        overlay=show_overlay,
         overlay_wanted=wanted,
         live=live,
         muted=muted,
@@ -186,10 +195,9 @@ def idle_loop():
                 last_poll = now
             else:
                 show_tv = snapshot.get("watching")
-            busy = handsfree_busy()
             idle = hid_idle()
-            held = now < hold_until
-            if show_tv or busy or held or idle < IDLE_S:
+            active = now < hold_until or idle < ACTIVE_S
+            if show_tv or active:
                 if read_state().get("visible"):
                     set_wallpaper(False, "active")
             else:
@@ -201,7 +209,7 @@ def idle_loop():
                     last_hdmi = now
                     show_tv = refresh_snapshot()
                     last_poll = time.time()
-                if not show_tv:
+                if not show_tv and idle >= WALL_IDLE_S:
                     set_wallpaper(True, "idle")
             publish_overlay()
         except Exception as exc:
@@ -308,6 +316,10 @@ class Handler(BaseHTTPRequestHandler):
                     want = not bool(read_state().get("overlay_wanted"))
                 write_state(overlay_wanted=want)
                 publish_overlay()
+                return self._send(200, status())
+            if path == "/activity":
+                with lock:
+                    wake_room("activity")
                 return self._send(200, status())
         except Exception as exc:
             return self._send(500, {"error": str(exc)})

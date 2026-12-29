@@ -8,6 +8,21 @@ import Foundation
 private let photosDir = URL(fileURLWithPath: NSString(string: "~/tvwall/photos").expandingTildeInPath)
 private let stateFile = URL(fileURLWithPath: NSString(string: "~/.handsfree-harness/tv-wall.json").expandingTildeInPath)
 private let slideEvery: TimeInterval = 14
+private let bridgeURL = URL(string: "http://127.0.0.1:8788/activity")!
+
+enum ActivityPing {
+    private static var last = 0.0
+
+    static func note() {
+        let now = Date().timeIntervalSince1970
+        guard now - last > 0.35 else { return }
+        last = now
+        var req = URLRequest(url: bridgeURL)
+        req.httpMethod = "POST"
+        req.httpBody = Data()
+        URLSession.shared.dataTask(with: req).resume()
+    }
+}
 
 final class WallView: NSView {
     private let imageA = NSImageView()
@@ -65,6 +80,22 @@ final class WallView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func mouseDown(with event: NSEvent) { ActivityPing.note() }
+    override func mouseMoved(with event: NSEvent) { ActivityPing.note() }
+    override func scrollWheel(with event: NSEvent) { ActivityPing.note() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+    }
 
     private func shadow(_ field: NSTextField) {
         field.wantsLayer = true
@@ -175,8 +206,8 @@ final class OverlayView: NSView {
             return
         }
         if live {
-            title.stringValue = "Handsfree listening"
-            detail.stringValue = wallpaper ? "Photo wall · say open Netflix" : "Say open Netflix, pause, or wallpaper"
+            title.stringValue = muted ? "Handsfree muted" : "Handsfree listening"
+            detail.stringValue = "Say Handsfree, open Netflix, pause, or wallpaper"
             return
         }
         title.stringValue = wallpaper ? "Photo wall" : "TV"
@@ -246,6 +277,10 @@ final class WallDelegate: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.place()
+        }
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { event in
+            ActivityPing.note()
+            return event
         }
     }
 
