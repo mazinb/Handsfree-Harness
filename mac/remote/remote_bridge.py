@@ -313,6 +313,12 @@ def ssh_argv(host: dict, remote: str) -> list[str]:
 def host_ready(host: dict) -> bool:
     if host["id"] == "mac":
         return SOCK.exists()
+    if host["id"] == "tv":
+        try:
+            tv_call("/status")
+            return True
+        except (OSError, RuntimeError, ValueError, urllib.error.URLError):
+            return False
     now = time.time()
     cached = ready_cache.get(host["id"])
     if cached and now - cached[0] < 15:
@@ -389,8 +395,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(503, {"error": str(exc)})
             return
         if path == "/v1/hosts":
+            tv_host = {
+                "id": "tv",
+                "label": "Living-room TV",
+                "face": "tv",
+            }
             rows = []
-            for host in HOSTS.values():
+            for host in (*HOSTS.values(), tv_host):
                 row = {
                     "id": host["id"],
                     "label": host["label"],
