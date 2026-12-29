@@ -221,7 +221,7 @@ final class OverlayWindow: NSWindow {
         setFrame(screen.frame, display: true)
         isOpaque = false
         backgroundColor = .clear
-        level = .statusBar
+        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         isReleasedWhenClosed = false
         ignoresMouseEvents = true
@@ -239,7 +239,7 @@ final class WallWindow: NSWindow {
         setFrame(screen.frame, display: true)
         isOpaque = true
         backgroundColor = .black
-        level = .floating
+        level = .screenSaver
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         isReleasedWhenClosed = false
         ignoresMouseEvents = false
@@ -278,9 +278,13 @@ final class WallDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.place()
         }
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { event in
+        let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]
+        NSEvent.addLocalMonitorForEvents(matching: mask) { event in
             ActivityPing.note()
             return event
+        }
+        NSEvent.addGlobalMonitorForEvents(matching: mask) { _ in
+            ActivityPing.note()
         }
     }
 
@@ -318,9 +322,13 @@ final class WallDelegate: NSObject, NSApplicationDelegate {
             shown = want
             if want {
                 (window?.contentView as? WallView)?.reloadPhotos()
+                window?.setFrame(tvScreen().frame, display: true)
+                window?.level = .screenSaver
+                NSApp.presentationOptions = [.hideDock, .hideMenuBar]
                 window?.orderFrontRegardless()
             } else {
                 window?.orderOut(nil)
+                NSApp.presentationOptions = []
             }
         }
         let watching = obj["watching"] as? String ?? ""

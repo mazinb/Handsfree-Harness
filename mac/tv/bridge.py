@@ -157,7 +157,8 @@ def publish_overlay():
     muted = bool(settings.get("muted"))
     busy = handsfree_busy()
     wanted = bool(read_state().get("overlay_wanted"))
-    # Photo wall stays up during tasks; only the small TV overlay shows status.
+    # HDMI picture (photo wall or Mac apps): small overlay. Native TV apps
+    # replace HDMI, so the Mac overlay cannot sit on Netflix/Prime/Disney.
     show_overlay = watching is None and (wanted or live or busy)
     write_state(
         overlay=show_overlay,
