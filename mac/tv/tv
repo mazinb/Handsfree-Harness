@@ -19,7 +19,7 @@ def call(path: str, payload: dict | None = None):
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=35) as resp:
+        with urllib.request.urlopen(req, timeout=55) as resp:
             body = resp.read().decode()
     except urllib.error.HTTPError as exc:
         body = exc.read().decode()
@@ -39,7 +39,7 @@ def call(path: str, payload: dict | None = None):
 
 def main(argv: list[str]):
     if len(argv) < 2 or argv[1] in {"-h", "--help", "help"}:
-        print("tv status|open APP|close [APP]|key KEY [N]|click X Y|type TEXT|hdmi|home|wallpaper show|hide|overlay show|hide|toggle")
+        print("tv status|open APP|close [APP]|key KEY [N]|click X Y|type TEXT|hdmi|home|power on|off|toggle|wallpaper show|hide|overlay show|hide|toggle")
         return
     cmd = argv[1]
     if cmd == "status":
@@ -57,6 +57,13 @@ def main(argv: list[str]):
         return call("/type", {"text": " ".join(argv[2:])})
     if cmd == "hdmi":
         return call("/hdmi", {})
+    if cmd == "power":
+        action = argv[2] if len(argv) >= 3 else "toggle"
+        if action in {"on", "true", "1"}:
+            return call("/power", {"on": True})
+        if action in {"off", "false", "0"}:
+            return call("/power", {"on": False})
+        return call("/power", {"action": "toggle"})
     if cmd == "home":
         return call("/home", {})
     if cmd == "wallpaper" and len(argv) >= 3:

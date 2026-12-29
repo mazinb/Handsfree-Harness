@@ -57,6 +57,8 @@ _KEY = re.compile(
 )
 _HDMI = re.compile(r"^(?:hdmi|mac|mac hdmi|switch to (?:the )?mac|back to (?:the )?mac)$", re.I)
 _WALL = re.compile(r"^(?:wallpaper|photo wall|show (?:the )?(?:wallpaper|photo wall))$", re.I)
+_POWER_OFF = re.compile(r"^(?:turn|switch|power)\s+(?:the\s+)?tv\s+off$|^(?:tv|television)\s+off$|^turn off (?:the\s+)?(?:tv|television)$", re.I)
+_POWER_ON = re.compile(r"^(?:turn|switch|power)\s+(?:the\s+)?tv\s+on$|^(?:tv|television)\s+on$|^turn on (?:the\s+)?(?:tv|television)$", re.I)
 
 
 def _clean(text: str) -> str:
@@ -154,6 +156,14 @@ def handle(text: str) -> str | None:
             return None
         _call("/open", {"app": app})
         return f"Opening {app}."
+
+    if _POWER_OFF.match(spoken):
+        _call("/power", {"on": False}, timeout=30)
+        return "TV off."
+
+    if _POWER_ON.match(spoken):
+        _call("/power", {"on": True}, timeout=50)
+        return "TV on."
 
     if _HDMI.match(spoken):
         _call("/hdmi", {})

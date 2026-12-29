@@ -1,4 +1,7 @@
 import AppKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import Darwin
 import Foundation
 
 /// Full-screen photo wall for the living-room Samsung TV, plus a Handsfree
@@ -139,9 +142,53 @@ final class WallView: NSView {
     }
 }
 
+private func lanIPv4() -> String {
+    var addr: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&addr) == 0 else { return "192.168.1.113" }
+    defer { freeifaddrs(addr) }
+    var fallback = "192.168.1.113"
+    var ptr = addr
+    while let current = ptr {
+        let ifa = current.pointee
+        if let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) {
+            let name = String(cString: ifa.ifa_name)
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            let ip = String(cString: host)
+            if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") {
+                if name == "en1" || name == "en0" { return ip }
+                fallback = ip
+            }
+        }
+        ptr = ifa.ifa_next
+    }
+    return fallback
+}
+
+private func remoteURL() -> String {
+    "http://\(lanIPv4()):8792/tv"
+}
+
+private func qrImage(_ text: String, side: CGFloat) -> NSImage? {
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = Data(text.utf8)
+    filter.correctionLevel = "M"
+    guard let output = filter.outputImage else { return nil }
+    let scale = side / output.extent.width
+    let scaled = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    let rep = NSCIImageRep(ciImage: scaled)
+    let image = NSImage(size: NSSize(width: side, height: side))
+    image.addRepresentation(rep)
+    return image
+}
+
 final class OverlayView: NSView {
     private let title = NSTextField(labelWithString: "Handsfree")
     private let detail = NSTextField(labelWithString: "Listening")
+    private let card = NSView()
+    private let qrCard = NSView()
+    private let qrView = NSImageView()
+    private let qrCaption = NSTextField(labelWithString: "Same Wi‑Fi")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -160,13 +207,33 @@ final class OverlayView: NSView {
         stack.alignment = .leading
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let card = NSView()
         card.wantsLayer = true
         card.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
         card.layer?.cornerRadius = 22
         card.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stack)
         addSubview(card)
+
+        qrView.image = qrImage(remoteURL(), side: 92)
+        qrView.imageScaling = .scaleNone
+        qrView.translatesAutoresizingMaskIntoConstraints = false
+        qrCaption.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        qrCaption.textColor = NSColor.white.withAlphaComponent(0.9)
+        qrCaption.alignment = .center
+        qrCaption.isBezeled = false
+        qrCaption.drawsBackground = false
+        let qrStack = NSStackView(views: [qrView, qrCaption])
+        qrStack.orientation = .vertical
+        qrStack.alignment = .centerX
+        qrStack.spacing = 6
+        qrStack.translatesAutoresizingMaskIntoConstraints = false
+        qrCard.wantsLayer = true
+        qrCard.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        qrCard.layer?.cornerRadius = 18
+        qrCard.translatesAutoresizingMaskIntoConstraints = false
+        qrCard.addSubview(qrStack)
+        addSubview(qrCard)
+
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
             stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
@@ -174,9 +241,18 @@ final class OverlayView: NSView {
             stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16),
             card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 48),
             card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -48),
+            qrView.widthAnchor.constraint(equalToConstant: 92),
+            qrView.heightAnchor.constraint(equalToConstant: 92),
+            qrStack.leadingAnchor.constraint(equalTo: qrCard.leadingAnchor, constant: 10),
+            qrStack.trailingAnchor.constraint(equalTo: qrCard.trailingAnchor, constant: -10),
+            qrStack.topAnchor.constraint(equalTo: qrCard.topAnchor, constant: 10),
+            qrStack.bottomAnchor.constraint(equalTo: qrCard.bottomAnchor, constant: -10),
+            qrCard.leadingAnchor.constraint(equalTo: card.trailingAnchor, constant: 16),
+            qrCard.bottomAnchor.constraint(equalTo: card.bottomAnchor),
         ])
         shadow(title)
         shadow(detail)
+        shadow(qrCaption)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -189,7 +265,10 @@ final class OverlayView: NSView {
         field.shadow?.shadowColor = NSColor.black.withAlphaComponent(0.7)
     }
 
-    func apply(live: Bool, muted: Bool, busy: Bool, wallpaper: Bool, watching: String) {
+    func apply(live: Bool, muted: Bool, busy: Bool, wallpaper: Bool, watching: String, overlay: Bool) {
+        card.isHidden = !overlay
+        qrCard.isHidden = !wallpaper
+        qrView.image = qrImage(remoteURL(), side: 92)
         if watching.isEmpty == false {
             title.stringValue = watching.capitalized
             detail.stringValue = "On the TV"
@@ -336,17 +415,18 @@ final class WallDelegate: NSObject, NSApplicationDelegate {
         let muted = obj["muted"] as? Bool ?? false
         let busy = obj["busy"] as? Bool ?? false
         let wantOverlay = obj["overlay"] as? Bool ?? false
+        let wantChrome = wantOverlay || want
         (overlay?.contentView as? OverlayView)?.apply(
-            live: live, muted: muted, busy: busy, wallpaper: want, watching: watching
+            live: live, muted: muted, busy: busy, wallpaper: want, watching: watching, overlay: wantOverlay
         )
-        if wantOverlay != overlayShown {
-            overlayShown = wantOverlay
-            if wantOverlay {
+        if wantChrome != overlayShown {
+            overlayShown = wantChrome
+            if wantChrome {
                 overlay?.orderFrontRegardless()
             } else {
                 overlay?.orderOut(nil)
             }
-        } else if wantOverlay {
+        } else if wantChrome {
             overlay?.orderFrontRegardless()
         }
     }

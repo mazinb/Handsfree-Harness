@@ -198,7 +198,7 @@ def tv_call(path: str, payload: dict | None = None):
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=35) as resp:
+        with urllib.request.urlopen(req, timeout=55) as resp:
             return json.loads(resp.read().decode() or "{}")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode()
@@ -347,12 +347,40 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return
 
+    def _client_ip(self) -> str:
+        host = self.client_address[0]
+        if host.startswith("::ffff:"):
+            return host.split("::ffff:", 1)[1]
+        return host
+
+    def _lan_guest(self) -> bool:
+        ip = self._client_ip()
+        if ip in {"127.0.0.1", "::1"} or ip.startswith("192.168.") or ip.startswith("10."):
+            return True
+        if ip.startswith("172."):
+            try:
+                second = int(ip.split(".")[1])
+            except (IndexError, ValueError):
+                return False
+            return 16 <= second <= 31
+        return False
+
+    def _guest_path(self, path: str) -> bool:
+        return path == "/v1/tv" or path.startswith("/v1/tv/") or path in {
+            "/v1/settings",
+            "/v1/handsfree",
+            "/v1/handsfree/mute",
+        }
+
     def _auth(self) -> bool:
         header = self.headers.get("Authorization", "")
-        if not hmac.compare_digest(header, "Bearer " + TOKEN):
-            self._json(401, {"error": "unauthorized"})
-            return False
-        return True
+        if header and hmac.compare_digest(header, "Bearer " + TOKEN):
+            return True
+        path = urlparse(self.path).path
+        if self._lan_guest() and self._guest_path(path):
+            return True
+        self._json(401, {"error": "unauthorized"})
+        return False
 
     def _json(self, code: int, body: dict):
         raw = json.dumps(body).encode()
@@ -381,6 +409,7 @@ class Handler(BaseHTTPRequestHandler):
             raw = html.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Connection", "close")
             self.end_headers()
@@ -537,6 +566,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/tv/hdmi":
             try:
                 self._json(200, tv_call("/hdmi", {}))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/power":
+            try:
+                payload = {}
+                if "on" in body:
+                    payload["on"] = bool(body.get("on"))
+                elif body.get("action"):
+                    payload["action"] = str(body.get("action"))
+                self._json(200, tv_call("/power", payload or {"action": "toggle"}))
             except Exception as exc:
                 self._json(503, {"error": str(exc)})
             return

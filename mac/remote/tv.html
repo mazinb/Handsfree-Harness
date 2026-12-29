@@ -7,38 +7,96 @@
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;min-height:100dvh;background:#0b0b0d;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:18px 16px 28px}
-h1{font-size:20px;font-weight:650;margin:0 0 4px}
-#status{color:#a1a1aa;font-size:13px;min-height:18px;margin-bottom:14px}
-.row{display:flex;gap:8px;margin:8px 0}
-button,input{border:0;border-radius:14px;font:inherit}
-button{background:#1c1c22;color:#fff;padding:14px 10px;flex:1;font-weight:600}
-button:active{background:#2a2a33}
-button.pri{background:#2563eb}
-button.warn{background:#3f3f46}
-.pad{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:12px 0}
+body{margin:0;min-height:100dvh;background:#0b0b0d;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:14px 14px 28px}
+#status{color:#a1a1aa;font-size:13px;min-height:18px;margin:0 0 12px}
+.apps{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px}
+.app{border:0;border-radius:18px;min-height:86px;padding:10px 8px;color:#fff;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.app svg{width:36px;height:36px}
+.app span{font-size:12px}
+.netflix{background:#141414}
+.prime{background:#00a8e1;color:#041018}
+.disney{background:#0b1c4d}
+.pad{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:8px 0 14px}
+.pad button,.row button,.iconbtn{border:0;border-radius:18px;background:#1c1c22;color:#fff;min-height:64px;font:inherit;font-weight:700}
+.pad button:active,.row button:active,.app:active{filter:brightness(1.15)}
 .pad .sp{visibility:hidden}
-input{flex:1;background:#1c1c22;color:#fff;padding:14px 12px}
-.note{color:#71717a;font-size:12px;margin-top:14px;line-height:1.4}
+.ok{background:#2563eb !important}
+.row{display:flex;gap:10px;margin:10px 0}
+.row button{flex:1;padding:12px 8px}
+.pri{background:#2563eb !important}
+.warn{background:#3f3f46 !important}
+input{flex:1;border:0;border-radius:14px;background:#1c1c22;color:#fff;padding:14px 12px;font:inherit}
+.arrow,.ico{width:28px;height:28px;display:block;margin:0 auto}
+#wifi,#offmode{display:none;min-height:70dvh;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center}
+#wifi.on,#offmode.on{display:flex}
+#wifi h1,#offmode h1{margin:0;font-size:28px}
+#wifi p,#offmode p{margin:0;color:#a1a1aa;max-width:280px;line-height:1.4}
+#offmode button{border:0;border-radius:22px;background:#2563eb;color:#fff;min-width:220px;min-height:72px;font:inherit;font-weight:700;font-size:20px}
+body.off #remote,body.wifi #remote,body.wifi #offmode{display:none}
 </style>
 </head>
 <body>
-<h1>TV Remote</h1>
 <div id="status">Connecting…</div>
+<div id="wifi">
+  <h1>Connect to the Wi‑Fi</h1>
+  <p>Join the living-room Wi‑Fi, then open this remote again to control the TV.</p>
+</div>
+<div id="offmode">
+  <h1>TV is off</h1>
+  <p>Turn it on to use the remote.</p>
+  <button onclick="power(true)">Turn on</button>
+</div>
+<div id="remote">
 <div class="row">
-  <button onclick="openApp('netflix')">Netflix</button>
-  <button onclick="openApp('prime')">Prime</button>
-  <button onclick="openApp('disney')">Disney+</button>
+  <button class="warn" onclick="togglePower()" aria-label="Power"><svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M11 3h2v10h-2V3zm1 18a8 8 0 1 1 6.3-12.9l-1.5 1.3A6 6 0 1 0 18 13h2a8 8 0 0 1-8 8z"/></svg></button>
+  <button onclick="key('tv')">TV</button>
+  <button onclick="key('home')">Home</button>
+</div>
+<div class="apps">
+  <button class="app netflix" onclick="openApp('netflix')" aria-label="Netflix">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="8" fill="#000"/><path fill="#e50914" d="M16 8h6.2l9.8 32H25.8L16 8zm0 0v32h-6V8h6zm22 0v32h-6V8h6z"/></svg>
+    <span>Netflix</span>
+  </button>
+  <button class="app prime" onclick="openApp('prime')" aria-label="Prime Video">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#041018" d="M8 30c8 6 24 6 32 0"/><path fill="none" stroke="#041018" stroke-width="3" d="M10 29c8 7 20 7 28 0"/><path fill="#041018" d="M34 27l6 3-5 4"/><text x="8" y="22" font-size="11" font-family="-apple-system,sans-serif" font-weight="700">prime</text></svg>
+    <span>Prime</span>
+  </button>
+  <button class="app disney" onclick="openApp('disney')" aria-label="Disney+">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><text x="6" y="30" fill="#fff" font-size="16" font-family="Georgia,serif">D+</text></svg>
+    <span>Disney+</span>
+  </button>
 </div>
 <div class="pad">
-  <span class="sp"></span><button onclick="key('up')">Up</button><span class="sp"></span>
-  <button onclick="key('left')">Left</button><button class="pri" onclick="key('enter')">OK</button><button onclick="key('right')">Right</button>
-  <span class="sp"></span><button onclick="key('down')">Down</button><span class="sp"></span>
+  <span class="sp"></span>
+  <button onclick="key('up')" aria-label="Up"><svg class="arrow" viewBox="0 0 24 24"><path fill="currentColor" d="M12 5l8 10H4z"/></svg></button>
+  <span class="sp"></span>
+  <button onclick="key('left')" aria-label="Left"><svg class="arrow" viewBox="0 0 24 24"><path fill="currentColor" d="M5 12l10-8v16z"/></svg></button>
+  <button class="ok" onclick="key('enter')">OK</button>
+  <button onclick="key('right')" aria-label="Right"><svg class="arrow" viewBox="0 0 24 24"><path fill="currentColor" d="M19 12L9 4v16z"/></svg></button>
+  <span class="sp"></span>
+  <button onclick="key('down')" aria-label="Down"><svg class="arrow" viewBox="0 0 24 24"><path fill="currentColor" d="M12 19L4 9h16z"/></svg></button>
+  <span class="sp"></span>
 </div>
 <div class="row">
-  <button onclick="key('back')">Back</button>
-  <button onclick="key('home')">Home</button>
-  <button onclick="key('playpause')">Play</button>
+  <button onclick="key('return')">Return</button>
+  <button onclick="key('exit')">Exit</button>
+  <button onclick="key('menu')">Menu</button>
+</div>
+<div class="row">
+  <button onclick="key('source')">Source</button>
+  <button onclick="key('search')">Search</button>
+</div>
+<div class="row">
+  <button onclick="key('rewind')" aria-label="Rewind"><svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M11 6v12L3 12l8-6zm10 0v12l-8-6 8-6z"/></svg></button>
+  <button onclick="key('play')" aria-label="Play"><svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7L8 5z"/></svg></button>
+  <button onclick="key('pause')" aria-label="Pause"><svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M7 5h4v14H7V5zm6 0h4v14h-4V5z"/></svg></button>
+  <button onclick="key('forward')" aria-label="Forward"><svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M13 6v12l8-6-8-6zM3 6v12l8-6-8-6z"/></svg></button>
+  <button onclick="key('stop')" aria-label="Stop"><svg class="ico" viewBox="0 0 24 24"><path fill="currentColor" d="M7 7h10v10H7V7z"/></svg></button>
+</div>
+<div class="apps">
+  <button class="app" onclick="openApp('youtube')"><span>YouTube</span></button>
+  <button class="app" onclick="openApp('apple tv')"><span>Apple TV</span></button>
+  <button class="app" onclick="openApp('spotify')"><span>Spotify</span></button>
 </div>
 <div class="row">
   <button onclick="key('voldown')">Vol −</button>
@@ -64,33 +122,65 @@ input{flex:1;background:#1c1c22;color:#fff;padding:14px 12px}
 <div class="row">
   <input id="say" placeholder="Say a command, e.g. open Netflix">
 </div>
-<p class="note">Use this while a TV app is on screen. The directional pad, OK, Back and Play move inside Netflix, Prime and Disney+. Handsfree keeps listening on the Mac unless you mute it.</p>
+</div>
 <script>
 const token = new URLSearchParams(location.search).get('t') || localStorage.tvRemoteToken || '';
 if (token) localStorage.tvRemoteToken = token;
 const statusEl = document.getElementById('status');
+let tvOn = true;
 async function api(path, body){
-  const opt = {headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}};
+  const headers = {'Content-Type':'application/json'};
+  if (token) headers.Authorization = 'Bearer '+token;
+  const opt = {headers};
   if (body !== undefined){ opt.method='POST'; opt.body=JSON.stringify(body); }
-  const r = await fetch(path, opt);
+  let r;
+  try{
+    r = await fetch(path, opt);
+  }catch(e){
+    throw new Error('Connect to the living-room Wi‑Fi to control the TV.');
+  }
   const data = await r.json().catch(()=>({error:'bad reply'}));
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
 }
 function show(text){ statusEl.textContent = text; }
+function setMode(mode){
+  document.body.classList.toggle('wifi', mode === 'wifi');
+  document.body.classList.toggle('off', mode === 'off');
+  document.getElementById('wifi').classList.toggle('on', mode === 'wifi');
+  document.getElementById('offmode').classList.toggle('on', mode === 'off');
+}
 async function refresh(){
   try{
     const s = await api('/v1/tv');
-    const hf = await api('/v1/settings');
+    tvOn = !(s.power && s.power !== 'on');
+    if (!tvOn){ setMode('off'); show('TV is off'); return; }
+    setMode('on');
+    let live = '';
+    try{
+      const hf = await api('/v1/settings');
+      live = hf.live ? (hf.muted ? 'Handsfree muted' : 'Handsfree listening') : 'Handsfree idle';
+    }catch(e){ live = ''; }
     const where = s.watching ? s.watching : (s.wallpaper && s.wallpaper.visible ? 'wallpaper' : 'Mac HDMI');
-    const live = hf.live ? (hf.muted ? 'Handsfree muted' : 'Handsfree listening') : 'Handsfree idle';
-    show(where + ' · ' + live);
+    show(live ? where + ' · ' + live : where);
+  }catch(e){
+    const wifi = /Wi‑Fi|Wifi|Failed to fetch|NetworkError|Load failed/i.test(e.message);
+    setMode(wifi ? 'wifi' : 'on');
+    show(e.message);
+  }
+}
+async function power(on){
+  try{
+    show(on ? 'Turning TV on…' : 'Turning TV off…');
+    await api('/v1/tv/power',{on: !!on});
+    await refresh();
   }catch(e){ show(e.message); }
 }
-async function key(k){ try{ await api('/v1/tv/key',{key:k}); show('Pressed '+k); }catch(e){ show(e.message);} }
+async function togglePower(){ await power(!tvOn); }
+async function key(k){ try{ const r = await api('/v1/tv/key',{key:k}); show('Pressed '+k); }catch(e){ show(e.message);} }
 async function openApp(app){ try{ show('Opening '+app+'…'); await api('/v1/tv/open',{app}); await refresh(); }catch(e){ show(e.message);} }
-async function hdmi(){ try{ await api('/v1/tv/hdmi',{}); await refresh(); }catch(e){ show(e.message);} }
-async function wall(v){ try{ await api('/v1/tv/wallpaper',{visible:v}); await refresh(); }catch(e){ show(e.message);} }
+async function hdmi(){ try{ show('Switching to Mac…'); await api('/v1/tv/hdmi',{}); await refresh(); }catch(e){ show(e.message);} }
+async function wall(v){ try{ show('Photo wall…'); await api('/v1/tv/wallpaper',{visible:v}); await refresh(); }catch(e){ show(e.message);} }
 async function typeSearch(){
   const text = document.getElementById('q').value.trim();
   if(!text) return;

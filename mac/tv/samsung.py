@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import socket
 import ssl
 import time
 import urllib.error
@@ -15,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 HOST = "192.168.1.107"
+MAC = "70:B1:3D:CC:11:AA"
 NAME = base64.b64encode(b"Handsfree").decode()
 TOKEN_FILE = Path.home() / ".handsfree-harness" / "tv.json"
 APPS = {
@@ -34,6 +36,7 @@ APPS = {
 WATCH = ("netflix", "prime", "disney", "youtube", "apple tv")
 _CACHE: dict[str, tuple[float, dict]] = {}
 _CACHE_S = 12.0
+_POWER: tuple[str, float] = ("on", 0.0)
 KEYS = {
     "up": "KEY_UP",
     "down": "KEY_DOWN",
@@ -65,6 +68,11 @@ KEYS = {
     "source": "KEY_SOURCE",
     "tv": "KEY_TV",
     "search": "KEY_SEARCH",
+    "power": "KEY_POWER",
+    "poweroff": "KEY_POWEROFF",
+    "poweron": "KEY_POWERON",
+    "off": "KEY_POWEROFF",
+    "on": "KEY_POWERON",
 }
 
 
@@ -85,12 +93,39 @@ def save_token(token: str) -> None:
             data = json.loads(TOKEN_FILE.read_text())
         except ValueError:
             data = {}
-    data.update({"host": HOST, "token": token, "name": "Handsfree"})
+    data.update({"host": HOST, "token": token, "name": "Handsfree", "mac": data.get("mac") or MAC})
     TOKEN_FILE.write_text(json.dumps(data) + "\n")
     TOKEN_FILE.chmod(0o600)
 
 
-def rest(path: str, method: str = "GET", timeout: float = 8.0):
+def save_mac(mac: str) -> None:
+    mac = str(mac or "").strip()
+    if not mac:
+        return
+    TOKEN_FILE.parent.mkdir(mode=0o700, exist_ok=True)
+    data = {}
+    if TOKEN_FILE.exists():
+        try:
+            data = json.loads(TOKEN_FILE.read_text())
+        except ValueError:
+            data = {}
+    data.update({"host": HOST, "mac": mac, "name": data.get("name") or "Handsfree"})
+    TOKEN_FILE.write_text(json.dumps(data) + "\n")
+    TOKEN_FILE.chmod(0o600)
+
+
+def tv_mac() -> str:
+    if TOKEN_FILE.exists():
+        try:
+            got = str(json.loads(TOKEN_FILE.read_text()).get("mac") or "").strip()
+            if got:
+                return got
+        except (OSError, ValueError):
+            pass
+    return MAC
+
+
+def rest(path: str, method: str = "GET", timeout: float = 15.0):
     req = urllib.request.Request(f"http://{HOST}:8001{path}", method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -124,11 +159,59 @@ def app_status(name: str, fresh: bool = False) -> dict:
     hit = _CACHE.get(ident)
     if not fresh and hit and now - hit[0] < _CACHE_S:
         return hit[1]
-    data = rest(f"/api/v2/applications/{ident}", timeout=4.0)
+    data = rest(f"/api/v2/applications/{ident}", timeout=12.0)
     if not isinstance(data, dict):
         raise RuntimeError(f"no status for {name}")
     _CACHE[ident] = (now, data)
     return data
+
+
+def device_info(timeout: float = 3.0) -> dict | None:
+    try:
+        data = rest("/api/v2/", timeout=timeout)
+    except RuntimeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    device = data.get("device") if isinstance(data.get("device"), dict) else {}
+    mac = str(device.get("wifiMac") or "").strip()
+    if mac:
+        save_mac(mac)
+    return data
+
+
+def power_state() -> str:
+    global _POWER
+    data = device_info(timeout=4.0)
+    now = time.time()
+    if data:
+        device = data.get("device") if isinstance(data.get("device"), dict) else {}
+        state = str(device.get("PowerState") or "on").strip().lower() or "on"
+        _POWER = (state, now)
+        return state
+    last, at = _POWER
+    # A single missed poll is not "off". The TV REST API often stalls for a few seconds.
+    if last == "on" and now - at < 8:
+        return "on"
+    return "off"
+
+
+def tv_is_on() -> bool:
+    return power_state() == "on"
+
+
+def wake_on_lan(mac: str | None = None) -> str:
+    raw = (mac or tv_mac()).replace(":", "").replace("-", "").strip()
+    if len(raw) != 12:
+        raise RuntimeError(f"bad TV MAC {mac or tv_mac()!r}")
+    packet = b"\xff" * 6 + bytes.fromhex(raw) * 16
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(1.0)
+        for host in ("255.255.255.255", "192.168.1.255", HOST):
+            for port in (9, 7):
+                sock.sendto(packet, (host, port))
+    return raw
 
 
 def watching() -> str | None:
@@ -144,14 +227,18 @@ def watching() -> str | None:
 def launch(name: str) -> dict:
     ident = app_id(name)
     try:
-        rest(f"/api/v2/applications/{ident}", method="POST", timeout=12.0)
+        rest(f"/api/v2/applications/{ident}", method="POST", timeout=20.0)
     except RuntimeError:
         time.sleep(2.0)
         st = app_status(name, fresh=True)
         if st.get("visible") or st.get("running"):
             return st
         raise
-    time.sleep(1.5)
+    for _ in range(4):
+        time.sleep(1.5)
+        st = app_status(name, fresh=True)
+        if st.get("visible"):
+            return st
     return app_status(name, fresh=True)
 
 
@@ -269,12 +356,73 @@ class Remote:
         return {"ok": True, "x": x, "y": y, "px": px, "py": py}
 
     async def hdmi(self):
-        # Mac mini is the HDMI picture. KEY_HDMI1 is the usual first try;
-        # KEY_HDMI brings up the last HDMI source on this model.
-        for key in ("hdmi1", "hdmi", "hdmi2"):
+        # Close the native TV app first. KEY_HDMI alone often leaves Netflix
+        # on screen, so the phone had to press Mac / HDMI several times.
+        current = watching()
+        if current:
+            try:
+                close_app(current)
+            except RuntimeError:
+                pass
+            await asyncio.sleep(1.0)
+        for attempt, key in enumerate(("hdmi1", "hdmi", "hdmi1", "hdmi2")):
             await self.key(key)
-            for _ in range(6):
-                await asyncio.sleep(0.5)
-                if watching() is None:
-                    return {"ok": True, "source": key, "watching": None}
-        return {"ok": watching() is None, "watching": watching()}
+            await asyncio.sleep(1.4)
+            if watching() is None:
+                return {"ok": True, "source": key, "attempt": attempt + 1, "watching": None}
+        left = watching()
+        return {"ok": left is None, "watching": left}
+
+    async def turn_off(self):
+        if not tv_is_on():
+            await self.close()
+            return {"ok": True, "power": "off", "already": True}
+        try:
+            await self.key("poweroff")
+        except Exception:
+            await self.key("power")
+        for _ in range(12):
+            await asyncio.sleep(0.7)
+            if not tv_is_on():
+                await self.close()
+                return {"ok": True, "power": "off"}
+        try:
+            await self.key("power")
+        except Exception:
+            pass
+        for _ in range(10):
+            await asyncio.sleep(0.7)
+            if not tv_is_on():
+                await self.close()
+                return {"ok": True, "power": "off"}
+        await self.close()
+        raise RuntimeError("TV did not turn off")
+
+    async def turn_on(self):
+        if tv_is_on():
+            return {"ok": True, "power": "on", "already": True}
+        wake_on_lan()
+        try:
+            await self.key("poweron")
+        except Exception:
+            try:
+                await self.key("power")
+            except Exception:
+                await self.close()
+        for i in range(24):
+            await asyncio.sleep(1.2)
+            if tv_is_on():
+                return {"ok": True, "power": "on", "wake": "lan"}
+            if i in {4, 10, 16}:
+                wake_on_lan()
+                try:
+                    await self.key("poweron")
+                except Exception:
+                    await self.close()
+        raise RuntimeError("TV did not turn on. Check that Power On with Mobile is enabled on the TV.")
+
+    async def power(self, on: bool | None = None):
+        want_on = (not tv_is_on()) if on is None else bool(on)
+        if want_on:
+            return await self.turn_on()
+        return await self.turn_off()
