@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Darwin
@@ -37,23 +38,29 @@ final class WallView: NSView {
     private var frontIsA = true
     private var slideTimer: Timer?
     private var clockTimer: Timer?
+    private var player: AVPlayer?
+    private var videoLayer: AVPlayerLayer?
+    private var videoObservers: [NSObjectProtocol] = []
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
         for view in [imageA, imageB] {
-            view.imageScaling = .scaleAxesIndependently
-            view.translatesAutoresizingMaskIntoConstraints = false
+            view.imageScaling = .scaleProportionallyUpOrDown
+            view.imageAlignment = .alignCenter
+            view.translatesAutoresizingMaskIntoConstraints = true
             view.alphaValue = 0
-            addSubview(view)
-            NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: trailingAnchor),
-                view.topAnchor.constraint(equalTo: topAnchor),
-                view.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
+            view.autoresizingMask = [.width, .height]
+            addSubview(view, positioned: .below, relativeTo: nil)
         }
+        let videoLayer = AVPlayerLayer()
+        videoLayer.videoGravity = .resizeAspect
+        videoLayer.frame = bounds
+        videoLayer.isHidden = true
+        wantsLayer = true
+        layer?.addSublayer(videoLayer)
+        self.videoLayer = videoLayer
         clock.font = NSFont.systemFont(ofSize: 96, weight: .ultraLight)
         clock.textColor = .white
         clock.alignment = .right
@@ -84,6 +91,12 @@ final class WallView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    override func layout() {
+        super.layout()
+        videoLayer?.frame = bounds
+    }
+
+    override func keyDown(with event: NSEvent) { ActivityPing.note() }
     override func mouseDown(with event: NSEvent) { ActivityPing.note() }
     override func mouseMoved(with event: NSEvent) { ActivityPing.note() }
     override func scrollWheel(with event: NSEvent) { ActivityPing.note() }
@@ -120,25 +133,99 @@ final class WallView: NSView {
 
     func reloadPhotos() {
         let files = (try? FileManager.default.contentsOfDirectory(at: photosDir, includingPropertiesForKeys: nil)) ?? []
-        photos = files.filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        photos = files.filter { ["jpg", "jpeg", "png", "heic", "heif", "mov", "mp4", "m4v"].contains($0.pathExtension.lowercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         if photos.isEmpty { return }
         index = Int.random(in: 0..<photos.count)
         next()
     }
 
-    private func next() {
-        guard !photos.isEmpty else { return }
-        index = (index + 1) % photos.count
-        guard let image = NSImage(contentsOf: photos[index]) else { return }
+    private func isVideo(_ url: URL) -> Bool {
+        ["mov", "mp4", "m4v"].contains(url.pathExtension.lowercased())
+    }
+
+    func stopVideo() {
+        for token in videoObservers { NotificationCenter.default.removeObserver(token) }
+        videoObservers = []
+        player?.pause()
+        player = nil
+        videoLayer?.player = nil
+        videoLayer?.isHidden = true
+    }
+
+    private func fitFrame(for image: NSImage) -> NSRect {
+        let wallH = bounds.height
+        let wallW = bounds.width
+        guard wallH > 0, wallW > 0 else { return bounds }
+        var srcW = image.size.width
+        var srcH = image.size.height
+        if srcW <= 0 || srcH <= 0 { return bounds }
+        // height-fit first: photo fills full height, equal black bars left+right
+        let ratio = srcW / srcH
+        var fitW = wallH * ratio
+        var fitH = wallH
+        // ultra-wide panoramas: narrower than wall when height-fit, then clamp to wall width
+        if fitW > wallW + 0.5 {
+            fitW = wallW
+            fitH = wallW / ratio
+        }
+        return NSRect(
+            x: (wallW - fitW) / 2.0,
+            y: (wallH - fitH) / 2.0,
+            width: fitW,
+            height: fitH
+        )
+    }
+
+    private func showPhoto(_ url: URL) {
+        guard let image = NSImage(contentsOf: url) else { return }
         let incoming = frontIsA ? imageB : imageA
         let outgoing = frontIsA ? imageA : imageB
         incoming.image = image
+        let frameRect = fitFrame(for: image)
+        incoming.frame = frameRect
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 2.5
             incoming.animator().alphaValue = 1
             outgoing.animator().alphaValue = 0
         }
         frontIsA.toggle()
+    }
+
+    private func showVideo(_ url: URL) {
+        stopVideo()
+        let player = AVPlayer(url: url)
+        self.player = player
+        player.volume = 0
+        let layer = videoLayer
+        layer?.player = player
+        layer?.isHidden = false
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.8
+            self.imageA.animator().alphaValue = 0
+            self.imageB.animator().alphaValue = 0
+        }
+        let token = NotificationCenter.default.addObserver(
+            forName: Notification.Name("AVPlayerItemDidPlayToEndNotification"),
+            object: player.currentItem,
+            queue: .main
+        ) { [weak self] _ in
+            self?.next()
+        }
+        videoObservers.append(token)
+        player.play()
+    }
+
+    private func next() {
+        guard !photos.isEmpty else { return }
+        if let running = player, isVideo(photos[index]), running.rate > 0 {
+            return
+        }
+        index = (index + 1) % photos.count
+        if isVideo(photos[index]) {
+            showVideo(photos[index])
+        } else {
+            showPhoto(photos[index])
+        }
     }
 }
 
@@ -214,23 +301,25 @@ final class OverlayView: NSView {
         card.addSubview(stack)
         addSubview(card)
 
-        qrView.image = qrImage(remoteURL(), side: 92)
-        qrView.imageScaling = .scaleNone
+        qrView.image = qrImage(remoteURL(), side: 420)
+        qrView.imageScaling = .scaleProportionallyUpOrDown
         qrView.translatesAutoresizingMaskIntoConstraints = false
-        qrCaption.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        qrCaption.textColor = NSColor.white.withAlphaComponent(0.9)
+        qrCaption.font = NSFont.systemFont(ofSize: 28, weight: .medium)
+        qrCaption.textColor = NSColor.white.withAlphaComponent(0.92)
         qrCaption.alignment = .center
+        qrCaption.stringValue = "Scan to control the TV · same Wi‑Fi"
         qrCaption.isBezeled = false
         qrCaption.drawsBackground = false
         let qrStack = NSStackView(views: [qrView, qrCaption])
         qrStack.orientation = .vertical
         qrStack.alignment = .centerX
-        qrStack.spacing = 6
+        qrStack.spacing = 16
         qrStack.translatesAutoresizingMaskIntoConstraints = false
         qrCard.wantsLayer = true
-        qrCard.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-        qrCard.layer?.cornerRadius = 18
+        qrCard.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+        qrCard.layer?.cornerRadius = 28
         qrCard.translatesAutoresizingMaskIntoConstraints = false
+        qrCard.isHidden = true
         qrCard.addSubview(qrStack)
         addSubview(qrCard)
 
@@ -241,14 +330,14 @@ final class OverlayView: NSView {
             stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16),
             card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 48),
             card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -48),
-            qrView.widthAnchor.constraint(equalToConstant: 92),
-            qrView.heightAnchor.constraint(equalToConstant: 92),
-            qrStack.leadingAnchor.constraint(equalTo: qrCard.leadingAnchor, constant: 10),
-            qrStack.trailingAnchor.constraint(equalTo: qrCard.trailingAnchor, constant: -10),
-            qrStack.topAnchor.constraint(equalTo: qrCard.topAnchor, constant: 10),
-            qrStack.bottomAnchor.constraint(equalTo: qrCard.bottomAnchor, constant: -10),
-            qrCard.leadingAnchor.constraint(equalTo: card.trailingAnchor, constant: 16),
-            qrCard.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            qrView.widthAnchor.constraint(equalToConstant: 420),
+            qrView.heightAnchor.constraint(equalToConstant: 420),
+            qrStack.leadingAnchor.constraint(equalTo: qrCard.leadingAnchor, constant: 28),
+            qrStack.trailingAnchor.constraint(equalTo: qrCard.trailingAnchor, constant: -28),
+            qrStack.topAnchor.constraint(equalTo: qrCard.topAnchor, constant: 28),
+            qrStack.bottomAnchor.constraint(equalTo: qrCard.bottomAnchor, constant: -28),
+            qrCard.centerXAnchor.constraint(equalTo: centerXAnchor),
+            qrCard.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         shadow(title)
         shadow(detail)
@@ -265,10 +354,10 @@ final class OverlayView: NSView {
         field.shadow?.shadowColor = NSColor.black.withAlphaComponent(0.7)
     }
 
-    func apply(live: Bool, muted: Bool, busy: Bool, wallpaper: Bool, watching: String, overlay: Bool) {
+    func apply(live: Bool, muted: Bool, busy: Bool, wallpaper: Bool, watching: String, overlay: Bool, qr: Bool) {
         card.isHidden = !overlay
-        qrCard.isHidden = !wallpaper
-        qrView.image = qrImage(remoteURL(), side: 92)
+        qrCard.isHidden = !qr
+        qrView.image = qrImage(remoteURL(), side: 420)
         if watching.isEmpty == false {
             title.stringValue = watching.capitalized
             detail.stringValue = "On the TV"
@@ -313,7 +402,18 @@ final class OverlayWindow: NSWindow {
 }
 
 final class WallWindow: NSWindow {
+    private let screenFrame: NSRect
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(screenFrame, display: flag)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(screenFrame.size)
+    }
+
     init(screen: NSScreen) {
+        screenFrame = screen.frame
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         setFrame(screen.frame, display: true)
         isOpaque = true
@@ -406,6 +506,7 @@ final class WallDelegate: NSObject, NSApplicationDelegate {
                 NSApp.presentationOptions = [.hideDock, .hideMenuBar]
                 window?.orderFrontRegardless()
             } else {
+                (window?.contentView as? WallView)?.stopVideo()
                 window?.orderOut(nil)
                 NSApp.presentationOptions = []
             }
@@ -415,9 +516,10 @@ final class WallDelegate: NSObject, NSApplicationDelegate {
         let muted = obj["muted"] as? Bool ?? false
         let busy = obj["busy"] as? Bool ?? false
         let wantOverlay = obj["overlay"] as? Bool ?? false
-        let wantChrome = wantOverlay || want
+        let wantQR = obj["qr"] as? Bool ?? false
+        let wantChrome = wantOverlay || want || wantQR
         (overlay?.contentView as? OverlayView)?.apply(
-            live: live, muted: muted, busy: busy, wallpaper: want, watching: watching, overlay: wantOverlay
+            live: live, muted: muted, busy: busy, wallpaper: want, watching: watching, overlay: wantOverlay, qr: wantQR
         )
         if wantChrome != overlayShown {
             overlayShown = wantChrome

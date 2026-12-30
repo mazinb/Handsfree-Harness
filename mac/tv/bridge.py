@@ -70,6 +70,34 @@ def hid_idle() -> float:
     return 0.0
 
 
+def handsfree_set(**fields) -> dict:
+    if not SETTINGS.exists():
+        return {}
+    try:
+        payload = {"op": "set", **fields}
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(4)
+            sock.connect(str(SETTINGS))
+            sock.sendall((json.dumps(payload) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+        data = json.loads(buf.decode() or "{}")
+        settings = data.get("settings") if isinstance(data, dict) else None
+        return settings if isinstance(settings, dict) else {}
+    except (OSError, ValueError, TimeoutError):
+        return {}
+
+
+def ensure_listening():
+    settings = handsfree_settings()
+    if settings and not settings.get("live"):
+        handsfree_set(live=True)
+
+
 def handsfree_settings() -> dict:
     if not SETTINGS.exists():
         return {}
@@ -116,6 +144,11 @@ def handsfree_busy() -> bool:
 
 def set_wallpaper(visible: bool, reason: str):
     write_state(visible=visible, reason=reason, at=time.time())
+    if visible:
+        ensure_listening()
+        settings = handsfree_settings()
+        if settings.get("muted"):
+            handsfree_set(muted=False)
 
 
 def hold(seconds: float = HOLD_S):
@@ -171,10 +204,12 @@ def publish_overlay():
     wanted = bool(read_state().get("overlay_wanted"))
     # HDMI picture (photo wall or Mac apps): small overlay. Native TV apps
     # replace HDMI, so the Mac overlay cannot sit on Netflix/Prime/Disney.
-    show_overlay = watching is None and snapshot.get("power") == "on" and (wanted or live or busy)
+    # Listening stays on; the overlay itself waits for Handsfree.
+    show_overlay = watching is None and snapshot.get("power") == "on" and (wanted or busy)
     write_state(
         overlay=show_overlay,
         overlay_wanted=wanted,
+        qr=bool(read_state().get("qr")),
         live=live,
         muted=muted,
         watching=watching or "",
@@ -212,9 +247,12 @@ def idle_loop():
             if snapshot.get("power") != "on":
                 if read_state().get("visible"):
                     set_wallpaper(False, "tv-off")
+                if read_state().get("qr"):
+                    write_state(qr=False)
                 publish_overlay()
                 time.sleep(2.0)
                 continue
+            ensure_listening()
             idle = hid_idle()
             if now < wall_hold_until and not show_tv:
                 set_wallpaper(True, "phone")
@@ -382,6 +420,18 @@ class Handler(BaseHTTPRequestHandler):
                 hold()
                 set_wallpaper(False, "home")
                 return self._send(200, run(remote.key("home")))
+            if path == "/qr":
+                if "visible" in body:
+                    want = bool(body.get("visible"))
+                else:
+                    want = not bool(read_state().get("qr"))
+                if want:
+                    ensure_listening()
+                    set_wallpaper(True, "qr")
+                    hold_wall(180)
+                write_state(qr=want)
+                publish_overlay()
+                return self._send(200, status())
             if path == "/overlay":
                 if "visible" in body:
                     want = bool(body.get("visible"))
@@ -400,7 +450,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    write_state(visible=False, reason="start", at=time.time())
+    write_state(visible=False, qr=False, overlay_wanted=False, reason="start", at=time.time())
+    ensure_listening()
     threading.Thread(target=loop.run_forever, daemon=True).start()
     threading.Thread(target=idle_loop, daemon=True).start()
     httpd = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)

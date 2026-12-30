@@ -405,6 +405,10 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if path in ("/tv", "/tv/"):
+            try:
+                tv_call("/qr", {"visible": False})
+            except Exception:
+                pass
             html = TV_HTML.read_text("utf-8") if TV_HTML.exists() else "<p>TV remote page is missing</p>"
             raw = html.encode()
             self.send_response(200)
@@ -422,6 +426,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, tv_call("/status"))
             except Exception as exc:
                 self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/photos":
+            photos = Path.home() / "tvwall" / "photos"
+            names = []
+            if photos.is_dir():
+                names = sorted(
+                    p.name for p in photos.iterdir()
+                    if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".heic", ".heif", ".mov", ".mp4", ".m4v"}
+                )
+            self._json(200, {"count": len(names), "photos": names})
             return
         if path == "/v1/hosts":
             tv_host = {
@@ -583,6 +597,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/tv/wallpaper":
             try:
                 self._json(200, tv_call("/wallpaper", {"visible": bool(body.get("visible"))}))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/overlay":
+            try:
+                payload = {}
+                if "visible" in body:
+                    payload["visible"] = bool(body.get("visible"))
+                self._json(200, tv_call("/overlay", payload))
+            except Exception as exc:
+                self._json(503, {"error": str(exc)})
+            return
+        if path == "/v1/tv/qr":
+            try:
+                payload = {}
+                if "visible" in body:
+                    payload["visible"] = bool(body.get("visible"))
+                self._json(200, tv_call("/qr", payload))
             except Exception as exc:
                 self._json(503, {"error": str(exc)})
             return

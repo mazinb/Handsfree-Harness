@@ -200,6 +200,7 @@ async function talk(){
   if(!text) return;
   try{ await api('/v1/handsfree',{text}); show('Sent'); }catch(e){ show(e.message);}
 }
+api('/v1/tv/qr',{visible:false}).catch(()=>{});
 refresh();
 setInterval(refresh, 4000);
 </script>

@@ -59,6 +59,8 @@ _HDMI = re.compile(r"^(?:hdmi|mac|mac hdmi|switch to (?:the )?mac|back to (?:the
 _WALL = re.compile(r"^(?:wallpaper|photo wall|show (?:the )?(?:wallpaper|photo wall))$", re.I)
 _POWER_OFF = re.compile(r"^(?:turn|switch|power)\s+(?:the\s+)?tv\s+off$|^(?:tv|television)\s+off$|^turn off (?:the\s+)?(?:tv|television)$", re.I)
 _POWER_ON = re.compile(r"^(?:turn|switch|power)\s+(?:the\s+)?tv\s+on$|^(?:tv|television)\s+on$|^turn on (?:the\s+)?(?:tv|television)$", re.I)
+_QR_SHOW = re.compile(r"^(?:connect|remote|qr|qr code|show (?:the )?(?:qr|qr code|remote)|phone remote)$", re.I)
+_QR_HIDE = re.compile(r"^(?:dismiss|hide (?:the )?(?:qr|qr code|remote)|qr off|done)$", re.I)
 
 
 def _clean(text: str) -> str:
@@ -130,24 +132,41 @@ def _watching(status: dict) -> str:
     return str(watching)
 
 
+def _handsfree_said(text: str) -> bool:
+    return bool(_HANDSFREE.match(_clean(text)))
+
+
 def handle(text: str) -> str | None:
     """Run a living-room command. None means this is not one."""
+    raw = _clean(text)
+    hit = _HANDSFREE.match(raw)
+    rest = _clean(hit.group(1) or "") if hit else ""
+    if hit and _QR_SHOW.match(rest):
+        _call("/qr", {"visible": True}, timeout=8)
+        return "QR on."
+    if (hit and _QR_HIDE.match(rest)) or raw.lower() in {"dismiss qr", "hide qr", "hide qr code"}:
+        _call("/qr", {"visible": False}, timeout=8)
+        return "QR off."
+
     intent = overlay_intent(text)
     if intent:
         state = _call("/status", timeout=8)
         shown = bool((state.get("wallpaper") or {}).get("overlay_wanted"))
         if intent == "toggle":
-            want = not shown
+            want = True if not shown else False
         else:
             want = intent == "show"
         _call("/overlay", {"visible": want}, timeout=8)
         if want:
             _call("/wallpaper", {"visible": True})
+        elif (state.get("wallpaper") or {}).get("qr"):
+            _call("/qr", {"visible": False}, timeout=8)
         return "Overlay on." if want else "Overlay off."
 
     spoken = command_text(text)
     if not spoken:
         return None
+    named = _handsfree_said(text)
 
     opened = _OPEN.match(spoken)
     if opened:
@@ -178,8 +197,9 @@ def handle(text: str) -> str | None:
         return None
     status = _call("/status", timeout=8)
     watching = _watching(status)
-    if not watching:
+    if not watching and not named:
         return None
     code = _KEYS[key.group("key").lower()]
     _call("/key", {"key": code})
-    return f"{watching.capitalize()}: {code}."
+    where = watching.capitalize() if watching else "TV"
+    return f"{where}: {code}."

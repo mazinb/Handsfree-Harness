@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP="$ROOT/Wall.app"
 mkdir -p "$APP/Contents/MacOS"
-swiftc -O -parse-as-library "$ROOT/Wall.swift" -framework AppKit -framework CoreImage -o "$APP/Contents/MacOS/Wall"
+swiftc -O -parse-as-library "$ROOT/Wall.swift" -framework AppKit -framework CoreImage -framework AVFoundation -o "$APP/Contents/MacOS/Wall"
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
