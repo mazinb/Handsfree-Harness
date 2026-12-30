@@ -5,33 +5,52 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>TV Remote</title>
 <style>
-:root{color-scheme:dark}
+:root{
+  color-scheme:light dark;
+  --bg:#ffffff; --text:#0a0a0a; --muted:#666666; --btn:#f3f3f3; --btn-text:#0a0a0a;
+  --pri:#0a0a0a; --pri-text:#ffffff; --warn:#e8e8e8; --field:#f3f3f3;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#000000; --text:#f5f5f5; --muted:#9a9a9a; --btn:#141414; --btn-text:#f5f5f5;
+    --pri:#f5f5f5; --pri-text:#000000; --warn:#1f1f1f; --field:#141414;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#000000; --text:#f5f5f5; --muted:#9a9a9a; --btn:#141414; --btn-text:#f5f5f5;
+  --pri:#f5f5f5; --pri-text:#000000; --warn:#1f1f1f; --field:#141414;
+}
+:root[data-theme="light"]{
+  --bg:#ffffff; --text:#0a0a0a; --muted:#666666; --btn:#f3f3f3; --btn-text:#0a0a0a;
+  --pri:#0a0a0a; --pri-text:#ffffff; --warn:#e8e8e8; --field:#f3f3f3;
+}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;min-height:100dvh;background:#0b0b0d;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:14px 14px 28px}
-#status{color:#a1a1aa;font-size:13px;min-height:18px;margin:0 0 12px}
+body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:14px 14px 28px}
+#status{color:var(--muted);font-size:13px;min-height:18px;margin:0 0 12px}
 .apps{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px}
-.app{border:0;border-radius:18px;min-height:86px;padding:10px 8px;color:#fff;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.app{border:0;border-radius:18px;min-height:86px;padding:10px 8px;color:var(--btn-text);font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:var(--btn)}
 .app svg{width:36px;height:36px}
 .app span{font-size:12px}
-.netflix{background:#141414}
+.netflix{background:#141414;color:#fff}
 .prime{background:#00a8e1;color:#041018}
-.disney{background:#0b1c4d}
+.disney{background:#0b1c4d;color:#fff}
 .pad{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:8px 0 14px}
-.pad button,.row button,.iconbtn{border:0;border-radius:18px;background:#1c1c22;color:#fff;min-height:64px;font:inherit;font-weight:700}
-.pad button:active,.row button:active,.app:active{filter:brightness(1.15)}
+.pad button,.row button,.iconbtn{border:0;border-radius:18px;background:var(--btn);color:var(--btn-text);min-height:64px;font:inherit;font-weight:700}
+.pad button:active,.row button:active,.app:active{filter:brightness(0.96)}
+.pad button:disabled,.row button:disabled{opacity:.55}
 .pad .sp{visibility:hidden}
-.ok{background:#2563eb !important}
+.ok{background:var(--pri) !important;color:var(--pri-text) !important}
 .row{display:flex;gap:10px;margin:10px 0}
 .row button{flex:1;padding:12px 8px}
-.pri{background:#2563eb !important}
-.warn{background:#3f3f46 !important}
-input{flex:1;border:0;border-radius:14px;background:#1c1c22;color:#fff;padding:14px 12px;font:inherit}
+.pri{background:var(--pri) !important;color:var(--pri-text) !important}
+.warn{background:var(--warn) !important;color:var(--btn-text) !important}
+input{flex:1;border:0;border-radius:14px;background:var(--field);color:var(--text);padding:14px 12px;font:inherit}
 .arrow,.ico{width:28px;height:28px;display:block;margin:0 auto}
 #wifi,#offmode{display:none;min-height:70dvh;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center}
 #wifi.on,#offmode.on{display:flex}
 #wifi h1,#offmode h1{margin:0;font-size:28px}
-#wifi p,#offmode p{margin:0;color:#a1a1aa;max-width:280px;line-height:1.4}
-#offmode button{border:0;border-radius:22px;background:#2563eb;color:#fff;min-width:220px;min-height:72px;font:inherit;font-weight:700;font-size:20px}
+#wifi p,#offmode p{margin:0;color:var(--muted);max-width:280px;line-height:1.4}
+#offmode button{border:0;border-radius:22px;background:var(--pri);color:var(--pri-text);min-width:220px;min-height:72px;font:inherit;font-weight:700;font-size:20px}
 body.off #remote,body.wifi #remote,body.wifi #offmode{display:none}
 </style>
 </head>
@@ -124,10 +143,14 @@ body.off #remote,body.wifi #remote,body.wifi #offmode{display:none}
 </div>
 </div>
 <script>
-const token = new URLSearchParams(location.search).get('t') || localStorage.tvRemoteToken || '';
+const params = new URLSearchParams(location.search);
+const token = params.get('t') || localStorage.tvRemoteToken || '';
 if (token) localStorage.tvRemoteToken = token;
+const forcedTheme = params.get('theme');
+if (forcedTheme === 'light' || forcedTheme === 'dark') document.documentElement.dataset.theme = forcedTheme;
 const statusEl = document.getElementById('status');
 let tvOn = true;
+let powerBusy = false;
 async function api(path, body){
   const headers = {'Content-Type':'application/json'};
   if (token) headers.Authorization = 'Bearer '+token;
@@ -170,11 +193,18 @@ async function refresh(){
   }
 }
 async function power(on){
+  if (powerBusy) return;
+  powerBusy = true;
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
   try{
     show(on ? 'Turning TV on…' : 'Turning TV off…');
     await api('/v1/tv/power',{on: !!on});
     await refresh();
   }catch(e){ show(e.message); }
+  finally{
+    powerBusy = false;
+    document.querySelectorAll('button').forEach(b => b.disabled = false);
+  }
 }
 async function togglePower(){ await power(!tvOn); }
 async function key(k){ try{ const r = await api('/v1/tv/key',{key:k}); show('Pressed '+k); }catch(e){ show(e.message);} }

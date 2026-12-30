@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from samsung import Remote, app_status, close_app, launch, power_state, tv_is_on, watching
+from tv_log import write as tv_write
 
 HOME = Path.home() / ".handsfree-harness"
 STATE = HOME / "tv-wall.json"
@@ -394,6 +395,7 @@ class Handler(BaseHTTPRequestHandler):
                 refresh_snapshot()
                 return self._send(200, result)
             if path == "/power":
+                t0 = time.time()
                 if "on" in body:
                     want = bool(body.get("on"))
                 else:
@@ -404,16 +406,25 @@ class Handler(BaseHTTPRequestHandler):
                         want = False
                     else:
                         want = not tv_is_on()
-                if want:
-                    result = run(remote.power(True), timeout=50)
-                    hold(30)
-                else:
-                    result = run(remote.power(False), timeout=40)
-                    set_wallpaper(False, "tv-off")
-                refresh_snapshot()
-                payload = status()
-                payload.update(result)
-                return self._send(200, payload)
+                try:
+                    with lock:
+                        if want:
+                            result = run(remote.power(True), timeout=50)
+                            hold(30)
+                        else:
+                            result = run(remote.power(False), timeout=40)
+                            set_wallpaper(False, "tv-off")
+                        refresh_snapshot()
+                    payload = status()
+                    payload.update(result)
+                    tv_write(src="bridge", path="/power", want="on" if want else "off",
+                             ms=round((time.time() - t0) * 1000), ok=True,
+                             power=payload.get("power"), already=bool(result.get("already")))
+                    return self._send(200, payload)
+                except Exception as exc:
+                    tv_write(src="bridge", path="/power", want="on" if want else "off",
+                             ms=round((time.time() - t0) * 1000), ok=False, error=str(exc)[:200])
+                    raise
             if path == "/home":
                 if not tv_is_on():
                     return self._send(503, {"error": "TV is off"})

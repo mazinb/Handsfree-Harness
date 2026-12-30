@@ -10,6 +10,7 @@ import base64
 import json
 import socket
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -37,6 +38,7 @@ WATCH = ("netflix", "prime", "disney", "youtube", "apple tv")
 _CACHE: dict[str, tuple[float, dict]] = {}
 _CACHE_S = 12.0
 _POWER: tuple[str, float] = ("on", 0.0)
+_REST = threading.Lock()
 KEYS = {
     "up": "KEY_UP",
     "down": "KEY_DOWN",
@@ -128,8 +130,9 @@ def tv_mac() -> str:
 def rest(path: str, method: str = "GET", timeout: float = 15.0):
     req = urllib.request.Request(f"http://{HOST}:8001{path}", method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = resp.read().decode("utf-8", "replace")
+        with _REST:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")
         raise RuntimeError(f"TV {method} {path} failed: {exc.code} {body[:200]}") from None

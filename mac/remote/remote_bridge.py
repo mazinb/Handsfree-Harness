@@ -12,6 +12,7 @@ import secrets
 import shlex
 import socket
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +20,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tv"))
+import tv_log
 
 HOME = Path.home() / ".handsfree-harness"
 CONFIG = HOME / "remote-bridge.json"
@@ -48,6 +52,8 @@ allow_lock = threading.Lock()
 once_ok: dict[str, str] = {}
 TV = "http://127.0.0.1:8788"
 TV_HTML = Path(__file__).resolve().parent / "tv.html"
+_tv_lock = threading.Lock()
+_POLL = {"/v1/tv", "/v1/settings", "/v1/hosts"}
 
 
 def load_token() -> str:
@@ -198,8 +204,9 @@ def tv_call(path: str, payload: dict | None = None):
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=55) as resp:
-            return json.loads(resp.read().decode() or "{}")
+        with _tv_lock:
+            with urllib.request.urlopen(req, timeout=55) as resp:
+                return json.loads(resp.read().decode() or "{}")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode()
         try:
@@ -341,11 +348,21 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
-        try:
-            line = "%s %s\n" % (self.address_string(), fmt % args)
-            Path("/tmp/remote-bridge.log").open("a").write(line)
-        except Exception:
+        return
+
+    def _note(self, code: int, path: str, error: str | None = None):
+        if path in _POLL and code < 400 and not error:
             return
+        started = getattr(self, "_t0", None)
+        tv_log.write(
+            src="remote",
+            ip=self._client_ip(),
+            method=self.command,
+            path=path,
+            status=code,
+            ms=None if started is None else round((time.time() - started) * 1000),
+            error=error,
+        )
 
     def _client_ip(self) -> str:
         host = self.client_address[0]
@@ -390,6 +407,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(raw)
+        path = urlparse(self.path).path
+        err = body.get("error") if isinstance(body, dict) else None
+        self._note(code, path, str(err) if err else None)
 
     def _read(self) -> dict:
         length = int(self.headers.get("Content-Length") or "0")
@@ -402,6 +422,7 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def do_GET(self):
+        self._t0 = time.time()
         parsed = urlparse(self.path)
         path = parsed.path
         if path in ("/tv", "/tv/"):
@@ -418,6 +439,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
+            self._note(200, path)
             return
         if not self._auth():
             return
@@ -479,6 +501,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
+        self._t0 = time.time()
         if not self._auth():
             return
         try:
