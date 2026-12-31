@@ -57,3 +57,35 @@ def write(**fields) -> None:
             LOG.chmod(0o600)
         except OSError:
             return
+
+
+def action(src: str, name: str, **fields) -> None:
+    write(src=src, action=name, **fields)
+
+
+def read_recent(limit: int = 80) -> list[dict]:
+    if not LOG.exists():
+        return []
+    rows = []
+    try:
+        raw = LOG.read_text("utf-8", "replace")
+    except OSError:
+        return []
+    for line in raw.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows[-limit:]
+
+
+def clear() -> None:
+    with _lock:
+        try:
+            if LOG.exists():
+                LOG.write_text("")
+                LOG.chmod(0o600)
+        except OSError:
+            return

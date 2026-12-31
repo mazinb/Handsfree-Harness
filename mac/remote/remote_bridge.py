@@ -53,7 +53,7 @@ once_ok: dict[str, str] = {}
 TV = "http://127.0.0.1:8788"
 TV_HTML = Path(__file__).resolve().parent / "tv.html"
 _tv_lock = threading.Lock()
-_POLL = {"/v1/tv", "/v1/settings", "/v1/hosts"}
+_POLL = {"/v1/tv", "/v1/settings", "/v1/hosts", "/v1/screen", "/favicon.ico"}
 
 
 def load_token() -> str:
@@ -648,7 +648,10 @@ class Handler(BaseHTTPRequestHandler):
                 if "muted" in settings:
                     if want and not settings.get("live"):
                         mcp_call("handsfree_update_settings", {"live": True})
-                    self._json(200, mcp_call("handsfree_update_settings", {"muted": want}))
+                    result = mcp_call("handsfree_update_settings", {"muted": want})
+                    tv_log.action("remote", "mute", muted=bool(result.get("muted", want)),
+                                  ip=self._client_ip())
+                    self._json(200, result)
                     return
                 if want and not settings.get("live"):
                     mcp_call("handsfree_update_settings", {"live": True})

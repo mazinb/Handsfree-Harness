@@ -29,6 +29,7 @@ _APPS = {
     "disney+": "disney",
     "youtube": "youtube",
     "apple tv": "apple tv",
+    "spotify": "spotify",
 }
 _KEYS = {
     "up": "up",
@@ -136,8 +137,28 @@ def _handsfree_said(text: str) -> bool:
     return bool(_HANDSFREE.match(_clean(text)))
 
 
+def _log(text: str, result: str) -> None:
+    try:
+        import sys
+        from pathlib import Path
+        tv = Path(__file__).resolve().parents[3] / "tv"
+        if str(tv) not in sys.path:
+            sys.path.insert(0, str(tv))
+        from tv_log import action
+        action("handsfree", "tv", text=text[:160], result=result[:160])
+    except Exception:
+        return
+
+
 def handle(text: str) -> str | None:
     """Run a living-room command. None means this is not one."""
+    result = _handle(text)
+    if result is not None:
+        _log(text, result)
+    return result
+
+
+def _handle(text: str) -> str | None:
     raw = _clean(text)
     hit = _HANDSFREE.match(raw)
     rest = _clean(hit.group(1) or "") if hit else ""

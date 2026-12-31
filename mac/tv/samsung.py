@@ -34,7 +34,7 @@ APPS = {
     "appletv": "3201807016597",
     "spotify": "3201606009684",
 }
-WATCH = ("netflix", "prime", "disney", "youtube", "apple tv")
+WATCH = ("netflix", "prime", "disney", "youtube", "apple tv", "spotify")
 _CACHE: dict[str, tuple[float, dict]] = {}
 _CACHE_S = 12.0
 _POWER: tuple[str, float] = ("on", 0.0)

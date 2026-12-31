@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from samsung import Remote, app_status, close_app, launch, power_state, tv_is_on, watching
+from tv_log import action as tv_action
 from tv_log import write as tv_write
 
 HOME = Path.home() / ".handsfree-harness"
@@ -21,6 +22,7 @@ STATE = HOME / "tv-wall.json"
 SOCK = HOME / "control-8885.sock"
 SETTINGS = HOME / "app-settings.sock"
 PHOTOS = Path.home() / "tvwall" / "photos"
+APP = Path(__file__).resolve().parents[1] / "app" / "build" / "HandsfreeHarness.app"
 PORT = 8788
 ACTIVE_S = 3.0  # hide the photo wall soon after mouse, keys, or a remote command
 WALL_IDLE_S = 38.0  # show the wall only after the room has been still this long
@@ -32,6 +34,10 @@ hold_until = 0.0
 wall_hold_until = 0.0
 lock = threading.Lock()
 snapshot = {"watching": None, "apps": {}, "ok": False, "power": "on", "at": 0.0}
+_logged = {"wall": None, "overlay": None, "muted": None, "watching": None, "qr": None}
+_prev_watch = None
+_app_launch_at = 0.0
+_front = ("", 0.0)
 
 
 def write_state(**fields):
@@ -54,6 +60,28 @@ def read_state() -> dict:
         return json.loads(STATE.read_text())
     except ValueError:
         return {"visible": False}
+
+
+def mac_front() -> str:
+    global _front
+    name, at = _front
+    now = time.time()
+    if name and now - at < 5:
+        return name
+    try:
+        name = subprocess.check_output(
+            ["osascript", "-e", 'tell application "System Events" to get name of first application process whose frontmost is true'],
+            text=True,
+            timeout=2,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        name = name or ""
+    _front = (name, now)
+    return name
+
+
+def mac_in_use() -> bool:
+    return hid_idle() < WALL_IDLE_S
 
 
 def hid_idle() -> float:
@@ -93,10 +121,29 @@ def handsfree_set(**fields) -> dict:
         return {}
 
 
+def ensure_app():
+    global _app_launch_at
+    if handsfree_settings():
+        return True
+    now = time.time()
+    if now - _app_launch_at < 30:
+        return False
+    _app_launch_at = now
+    if APP.exists():
+        try:
+            subprocess.Popen(["open", "-a", str(APP)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            tv_action("bridge", "handsfree-app", start=True)
+        except OSError:
+            return False
+    return False
+
+
 def ensure_listening():
+    ensure_app()
     settings = handsfree_settings()
     if settings and not settings.get("live"):
         handsfree_set(live=True)
+        tv_action("bridge", "live", on=True, reason="ensure")
 
 
 def handsfree_settings() -> dict:
@@ -118,6 +165,18 @@ def handsfree_settings() -> dict:
         return settings if isinstance(settings, dict) else {}
     except (OSError, ValueError, TimeoutError):
         return {}
+
+
+def handsfree_recent(seconds: float) -> bool:
+    folder = HOME / "live"
+    try:
+        files = list(folder.glob("*.jsonl"))
+        if not files:
+            return False
+        newest = max(files, key=lambda p: p.stat().st_mtime)
+        return time.time() - newest.stat().st_mtime < seconds
+    except OSError:
+        return False
 
 
 def handsfree_busy() -> bool:
@@ -144,12 +203,30 @@ def handsfree_busy() -> bool:
 
 
 def set_wallpaper(visible: bool, reason: str):
+    prev = read_state()
     write_state(visible=visible, reason=reason, at=time.time())
     if visible:
         ensure_listening()
-        settings = handsfree_settings()
-        if settings.get("muted"):
-            handsfree_set(muted=False)
+    key = (bool(visible), reason)
+    if _logged["wall"] != key or bool(prev.get("visible")) != bool(visible):
+        _logged["wall"] = key
+        tv_action("bridge", "wallpaper", visible=bool(visible), reason=reason,
+                  muted=bool(handsfree_settings().get("muted")))
+
+
+def mute_handsfree(reason: str, app: str = ""):
+    settings = handsfree_settings()
+    if not settings or settings.get("muted"):
+        return
+    handsfree_set(muted=True)
+    tv_action("bridge", "mute", muted=True, reason=reason, app=app)
+
+
+def sync_watch_mute(show_tv):
+    global _prev_watch
+    if show_tv and show_tv != _prev_watch:
+        mute_handsfree("watching", str(show_tv))
+    _prev_watch = show_tv
 
 
 def hold(seconds: float = HOLD_S):
@@ -182,7 +259,7 @@ def refresh_snapshot():
     apps = {}
     current = None
     ok = True
-    for name in ("netflix", "prime", "disney", "youtube", "apple tv"):
+    for name in ("netflix", "prime", "disney", "youtube", "apple tv", "spotify"):
         try:
             st = app_status(name, fresh=True)
             apps[name] = st
@@ -192,6 +269,8 @@ def refresh_snapshot():
             ok = False
             apps[name] = {"error": str(exc)}
         time.sleep(0.15)
+    if not ok and current is None:
+        current = snapshot.get("watching")
     snapshot.update(watching=current, apps=apps, ok=ok, power="on", at=time.time())
     return current
 
@@ -203,19 +282,28 @@ def publish_overlay():
     muted = bool(settings.get("muted"))
     busy = handsfree_busy()
     wanted = bool(read_state().get("overlay_wanted"))
-    # HDMI picture (photo wall or Mac apps): small overlay. Native TV apps
-    # replace HDMI, so the Mac overlay cannot sit on Netflix/Prime/Disney.
-    # Listening stays on; the overlay itself waits for Handsfree.
-    show_overlay = watching is None and snapshot.get("power") == "on" and (wanted or busy)
+    using = watching or ("mac" if mac_in_use() else ("wallpaper" if read_state().get("visible") else "hdmi"))
+    # HDMI picture: overlay stays up. Native TV apps replace HDMI, so the
+    # Mac overlay cannot sit on Netflix/Prime/Disney. Phone start is not needed.
+    show_overlay = watching is None and snapshot.get("power") == "on" and wanted
+    qr = bool(read_state().get("qr"))
     write_state(
         overlay=show_overlay,
         overlay_wanted=wanted,
-        qr=bool(read_state().get("qr")),
+        qr=qr,
         live=live,
         muted=muted,
         watching=watching or "",
+        using=using,
+        mac_front=mac_front(),
+        mac_idle_s=round(hid_idle(), 1),
         busy=busy,
     )
+    now = (show_overlay, muted, watching or "", qr, using)
+    if _logged["overlay"] != now:
+        _logged["overlay"] = now
+        tv_action("bridge", "state", overlay=show_overlay, muted=muted,
+                  watching=watching or "", using=using, qr=qr, live=live, busy=busy)
 
 
 def status() -> dict:
@@ -223,7 +311,10 @@ def status() -> dict:
     return {
         "wallpaper": read_state(),
         "watching": snapshot.get("watching"),
+        "using": read_state().get("using") or "",
         "idle_s": round(hid_idle(), 1),
+        "mac_front": mac_front(),
+        "mac_in_use": mac_in_use(),
         "handsfree_busy": handsfree_busy(),
         "handsfree_live": bool(settings.get("live")),
         "handsfree_muted": bool(settings.get("muted")),
@@ -255,17 +346,21 @@ def idle_loop():
                 continue
             ensure_listening()
             idle = hid_idle()
+            talking = handsfree_busy() or handsfree_recent(WALL_IDLE_S)
+            mac_busy = idle < WALL_IDLE_S
+            sync_watch_mute(show_tv)
             if now < wall_hold_until and not show_tv:
                 set_wallpaper(True, "phone")
                 publish_overlay()
                 time.sleep(2.0)
                 continue
-            active = now < hold_until or idle < ACTIVE_S
+            active = now < hold_until or idle < ACTIVE_S or talking or mac_busy
             if show_tv or active:
                 if read_state().get("visible"):
-                    set_wallpaper(False, "active")
+                    reason = "watching" if show_tv else ("handsfree" if talking and idle >= ACTIVE_S else "mac")
+                    set_wallpaper(False, reason)
             else:
-                if show_tv is None and now - last_hdmi > 20:
+                if show_tv is None and snapshot.get("ok") and now - last_hdmi > 20:
                     try:
                         run(remote.hdmi())
                     except Exception:
@@ -273,7 +368,8 @@ def idle_loop():
                     last_hdmi = now
                     show_tv = refresh_snapshot()
                     last_poll = time.time()
-                if not show_tv and idle >= WALL_IDLE_S:
+                    sync_watch_mute(show_tv)
+                if not show_tv and idle >= WALL_IDLE_S and not talking and not mac_busy:
                     set_wallpaper(True, "idle")
             publish_overlay()
         except Exception as exc:
@@ -339,6 +435,7 @@ class Handler(BaseHTTPRequestHandler):
                         hold(30)
                     set_wallpaper(visible, "manual")
                     refresh_snapshot()
+                tv_action("bridge", "wallpaper", visible=visible, reason="manual")
                 return self._send(200, status())
             if path == "/open":
                 if not tv_is_on():
@@ -348,6 +445,9 @@ class Handler(BaseHTTPRequestHandler):
                 app = str(body.get("app") or "")
                 result = launch(app)
                 refresh_snapshot()
+                mute_handsfree("open", app)
+                tv_action("bridge", "open", app=app, visible=bool(result.get("visible")),
+                          running=bool(result.get("running")))
                 return self._send(200, result)
             if path == "/close":
                 if not tv_is_on():
@@ -374,7 +474,9 @@ class Handler(BaseHTTPRequestHandler):
                 hold()
                 set_wallpaper(False, "key")
                 repeat = int(body.get("repeat") or 1)
-                return self._send(200, run(remote.key(key, repeat)))
+                result = run(remote.key(key, repeat))
+                tv_action("bridge", "key", key=key, repeat=repeat)
+                return self._send(200, result)
             if path == "/click":
                 if not tv_is_on():
                     return self._send(503, {"error": "TV is off"})
@@ -393,6 +495,7 @@ class Handler(BaseHTTPRequestHandler):
                 set_wallpaper(False, "hdmi")
                 result = run(remote.hdmi())
                 refresh_snapshot()
+                tv_action("bridge", "hdmi")
                 return self._send(200, result)
             if path == "/power":
                 t0 = time.time()
@@ -442,6 +545,7 @@ class Handler(BaseHTTPRequestHandler):
                     hold_wall(180)
                 write_state(qr=want)
                 publish_overlay()
+                tv_action("bridge", "qr", visible=want)
                 return self._send(200, status())
             if path == "/overlay":
                 if "visible" in body:
@@ -450,6 +554,7 @@ class Handler(BaseHTTPRequestHandler):
                     want = not bool(read_state().get("overlay_wanted"))
                 write_state(overlay_wanted=want)
                 publish_overlay()
+                tv_action("bridge", "overlay", visible=want)
                 return self._send(200, status())
             if path == "/activity":
                 with lock:
@@ -461,7 +566,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    write_state(visible=False, qr=False, overlay_wanted=False, reason="start", at=time.time())
+    write_state(visible=False, qr=False, overlay_wanted=True, reason="start", at=time.time())
     ensure_listening()
     threading.Thread(target=loop.run_forever, daemon=True).start()
     threading.Thread(target=idle_loop, daemon=True).start()

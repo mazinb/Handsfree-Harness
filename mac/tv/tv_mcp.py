@@ -12,7 +12,7 @@ BASE = "http://192.168.1.113:8792"
 TOOLS = [
     {
         "name": "tv_status",
-        "description": "Read living-room TV power, current app, photo wall, and overlay.",
+        "description": "Read living-room TV power, current TV app, Mac use, photo wall, and overlay.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {

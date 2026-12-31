@@ -370,16 +370,16 @@ final class OverlayView: NSView {
         }
         if live && muted {
             title.stringValue = "Handsfree muted"
-            detail.stringValue = wallpaper ? "Photo wall · say unmute on the phone" : "Say unmute, or use the phone"
+            detail.stringValue = wallpaper ? "Photo wall" : "Mac"
             return
         }
         if live {
-            title.stringValue = muted ? "Handsfree muted" : "Handsfree listening"
-            detail.stringValue = "Say Handsfree, open Netflix, pause, or wallpaper"
+            title.stringValue = "Handsfree listening"
+            detail.stringValue = wallpaper ? "Photo wall" : "Mac"
             return
         }
-        title.stringValue = wallpaper ? "Photo wall" : "TV"
-        detail.stringValue = "Handsfree idle · start it from the phone"
+        title.stringValue = wallpaper ? "Photo wall" : "Mac"
+        detail.stringValue = "Handsfree starting"
     }
 }
 
@@ -408,8 +408,8 @@ final class WallWindow: NSWindow {
         super.setFrame(screenFrame, display: flag)
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(screenFrame.size)
+    override func setFrame(_ frameRect: NSRect, display flag: Bool, animate: Bool) {
+        super.setFrame(screenFrame, display: flag)
     }
 
     init(screen: NSScreen) {
